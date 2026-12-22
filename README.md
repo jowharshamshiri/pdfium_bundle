@@ -42,7 +42,9 @@ Nothing here is specific to any particular application.
 The script clones `depot_tools`, fetches the PDFium source, configures a release
 build with no dynamic dependencies, and builds it. The scratch tree is large —
 depot_tools, the full PDFium source, and the ninja objects come to roughly
-14 GiB — so it is kept outside this repository. Set `PDFIUM_BUILD_DIR` to choose
+14 GiB — so it is kept outside this repository. Most of a first run is that
+download: on a 12-core Linux machine, with the compile held to 4 jobs, fetching
+took 13 minutes and compiling under 3. Later runs fetch nothing. Set `PDFIUM_BUILD_DIR` to choose
 where it goes; otherwise it lands under `$BUILD_DIR/pdfium`.
 
 ### Building for an older Linux
