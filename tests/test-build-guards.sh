@@ -9,7 +9,7 @@
 # case below reproduces a way a real run was interrupted and asserts that the
 # next run converges instead of failing forever.
 #
-# TEST9700-9704.
+# TEST9700-9708.
 
 set -uo pipefail
 
@@ -124,7 +124,7 @@ EOF
     cat > "$bin/gn" <<EOF
 #!/bin/bash
 echo "gn \$*" >> "$log"
-mkdir -p out/Release
+mkdir -p "\$2"
 exit 0
 EOF
 
@@ -133,8 +133,8 @@ EOF
     cat > "$bin/ninja" <<EOF
 #!/bin/bash
 echo "ninja \$*" >> "$log"
-mkdir -p out/Release/obj
-printf 'not a real object' > out/Release/obj/page.o
+mkdir -p "\$2/obj"
+printf 'not a real object' > "\$2/obj/page.o"
 if [ "\${STUB_NINJA_SKIP_HEADERS:-0}" != "1" ]; then
     mkdir -p public
     printf '/* fpdfview */' > public/fpdfview.h
@@ -286,6 +286,51 @@ echo "TEST9706 — moving the pin resyncs a tree that is already built"
     exit 0
 )
 case_result $? "a stamp from a different revision is not mistaken for this one"
+
+echo "TEST9707 — a named sysroot is what gn compiles against, in an output directory of its own"
+if [ "$(uname -s)" = "Linux" ]; then
+(
+    work="$(scratch)"; trap 'rm -rf "$work"' EXIT
+    log="$work/log"; : > "$log"
+    run_build "$work/build" "$log" "$work/out" || fail "the build with no sysroot failed"
+    grep -q "use_sysroot=false" "$log" || fail "a build with no sysroot was given one"
+    grep -q "target_sysroot" "$log" && fail "a build with no sysroot was given one"
+    grep -q "^gn gen out/Release --args" "$log" || fail "a build with no sysroot moved: $(grep '^gn' "$log")"
+    for name in old new; do
+        mkdir -p "$work/$name/usr/include"
+        : > "$work/$name/usr/include/features.h"
+        : > "$log"
+        PDFIUM_SYSROOT="$work/$name" run_build "$work/build" "$log" "$work/out" || fail "the build against $name failed"
+        grep -q "use_sysroot=true" "$log" || fail "gn was not told to use a sysroot"
+        grep -qF "target_sysroot=\"$work/$name\"" "$log" || fail "gn was not given $name"
+        ninja="$(grep '^ninja' "$log")"
+        case "$ninja" in
+            *"out/Release pdfium") fail "$name shares the output of a build with no sysroot" ;;
+            "${previous:-none}") fail "two sysroots share an output directory: $ninja" ;;
+        esac
+        previous="$ninja"
+    done
+    exit 0
+)
+case_result $? "each sysroot reaches gn and shares no objects with another build"
+fi
+
+echo "TEST9708 — a sysroot that cannot be used stops the build, named, before anything is fetched"
+(
+    work="$(scratch)"; trap 'rm -rf "$work"' EXIT
+    log="$work/log"; : > "$log"
+    mkdir -p "$work/empty"
+    for named in "$work/absent" "$work/empty" "relative/sysroot"; do
+        if PDFIUM_SYSROOT="$named" run_build "$work/build" "$log" "$work/out"; then
+            fail "a build against '$named' went on"
+        fi
+        grep -qF "PDFIUM_SYSROOT is '$named'" "$work/out" || fail "the error does not name '$named'"
+    done
+    grep -qE "^(git|gclient|gn|ninja)" "$log" && fail "something ran first: $(cat "$log")"
+    [ -d "$work/build/dist" ] && fail "something was published"
+    exit 0
+)
+case_result $? "a missing, empty or relative sysroot is refused by name"
 
 echo
 echo "${PASSED} passed, ${FAILED} failed"

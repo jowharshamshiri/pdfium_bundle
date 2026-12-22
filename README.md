@@ -45,6 +45,24 @@ depot_tools, the full PDFium source, and the ninja objects come to roughly
 14 GiB — so it is kept outside this repository. Set `PDFIUM_BUILD_DIR` to choose
 where it goes; otherwise it lands under `$BUILD_DIR/pdfium`.
 
+### Building for an older Linux
+
+A static library refers to what the headers it was compiled against declare.
+Compiled on a distribution with glibc 2.38 or newer, PDFium refers to
+`__isoc23_strtol`, which an older glibc does not have, so a program linking it
+cannot be built for one. Name a sysroot, a directory with an older
+distribution's C and C++ headers in it, and PDFium is compiled against that:
+
+```bash
+PDFIUM_SYSROOT=/path/to/sysroot ./build.sh          # Linux only
+```
+
+The path is absolute, and one with no `usr/include/features.h` stops the build
+before anything is fetched. With none named, PDFium is compiled against the
+machine that builds it. Set `PDFIUM_BUNDLE_DIST_DIR` as well to keep the
+library a build without a sysroot made: both publish to the same directory
+otherwise.
+
 The output in `dist/` is small, around 25 MiB:
 
 ```
