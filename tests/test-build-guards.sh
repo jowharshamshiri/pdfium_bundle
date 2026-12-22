@@ -294,7 +294,7 @@ if [ "$(uname -s)" = "Linux" ]; then
     log="$work/log"; : > "$log"
     run_build "$work/build" "$log" "$work/out" || fail "the build with no sysroot failed"
     grep -q "use_sysroot=false" "$log" || fail "a build with no sysroot was given one"
-    grep -q "target_sysroot" "$log" && fail "a build with no sysroot was given one"
+    grep -qE "target_sysroot|use_glib" "$log" && fail "a build with no sysroot was given one"
     grep -q "^gn gen out/Release --args" "$log" || fail "a build with no sysroot moved: $(grep '^gn' "$log")"
     for name in old new; do
         mkdir -p "$work/$name/usr/include"
@@ -302,6 +302,7 @@ if [ "$(uname -s)" = "Linux" ]; then
         : > "$log"
         PDFIUM_SYSROOT="$work/$name" run_build "$work/build" "$log" "$work/out" || fail "the build against $name failed"
         grep -q "use_sysroot=true" "$log" || fail "gn was not told to use a sysroot"
+        grep -q "use_glib=false" "$log" || fail "gn would look for glib in a sysroot that has none"
         grep -qF "target_sysroot=\"$work/$name\"" "$log" || fail "gn was not given $name"
         ninja="$(grep '^ninja' "$log")"
         case "$ninja" in
