@@ -50,6 +50,36 @@ if [ -z "${PDFIUM_REVISION}" ]; then
     exit 1
 fi
 
+# The sysroot PDFium is compiled against, on Linux, instead of this machine's
+# own headers: a directory with a distribution's C and C++ library headers in it.
+# What a static library refers to is decided by the headers it was compiled
+# against. glibc 2.38's turn strtol into __isoc23_strtol, which no older glibc
+# has, so a library compiled on a new machine links on no older one.
+#
+# A sysroot is checked before anything is fetched, and gets an output directory
+# of its own: ninja does not notice a system header that changed, so objects
+# compiled against one tree are never offered to a build against another.
+SYSROOT="${PDFIUM_SYSROOT:-}"
+OUT="out/Release"
+if [ -n "${SYSROOT}" ]; then
+    if [ "$(uname -s)" != "Linux" ]; then
+        echo "ERROR: PDFIUM_SYSROOT is '${SYSROOT}', and a sysroot is taken on Linux alone." >&2
+        exit 1
+    fi
+    case "${SYSROOT}" in
+        /*) ;;
+        *) echo "ERROR: PDFIUM_SYSROOT is '${SYSROOT}', which is not an absolute path." >&2; exit 1 ;;
+    esac
+    case "${SYSROOT}" in
+        *[\"\$\\]*) echo "ERROR: PDFIUM_SYSROOT is '${SYSROOT}', which gn cannot be given: it has '\"', '\$' or '\\' in it." >&2; exit 1 ;;
+    esac
+    if [ ! -f "${SYSROOT}/usr/include/features.h" ]; then
+        echo "ERROR: PDFIUM_SYSROOT is '${SYSROOT}', which has no C library headers (usr/include/features.h)." >&2
+        exit 1
+    fi
+    OUT="out/Release-sysroot-$(printf '%s' "${SYSROOT}" | cksum | cut -d' ' -f1)"
+fi
+
 echo "=== PDFium Bundle Builder ==="
 echo "Build directory: ${BUILD_DIR}"
 echo "Output directory: ${OUTPUT_DIR}"
@@ -131,7 +161,13 @@ cd "${PDFIUM_DIR}"
 
 # Step 3: Generate build files with static linking configuration
 echo "Configuring build for static linking..."
-gn gen out/Release --args='
+SYSROOT_ARGS="use_sysroot=false"
+if [ -n "${SYSROOT}" ]; then
+    echo "Compiling against the sysroot ${SYSROOT}"
+    SYSROOT_ARGS="use_sysroot=true
+    target_sysroot=\"${SYSROOT}\""
+fi
+gn gen "${OUT}" --args="
     is_debug=false
     pdf_use_skia=false
     pdf_use_skia_paths=false
@@ -140,18 +176,18 @@ gn gen out/Release --args='
     pdf_is_standalone=true
     is_component_build=false
     use_custom_libcxx=false
-    use_sysroot=false
+    ${SYSROOT_ARGS}
     treat_warnings_as_errors=false
     pdf_bundle_freetype=true
     use_system_freetype=false
     use_system_libpng=false
     use_system_zlib=false
     use_system_libjpeg=false
-'
+"
 
 # Step 4: Build PDFium
 echo "Building PDFium..."
-ninja -C out/Release pdfium
+ninja -C "${OUT}" pdfium
 
 # Step 5: Create distribution package
 #
@@ -178,12 +214,12 @@ rm -f "${BUILD_DIR}/pdfium_objects.list" "${BUILD_DIR}/pdfium_libs.list" \
 # matches nothing exits 1 — a legitimate outcome here, and one that the
 # "no verified object files" check below reports far better than an abrupt
 # exit would. `grep` exiting 2 is a real error and still stops the build.
-find out/Release/obj -name "*.o" > "${BUILD_DIR}/pdfium_all_objects.list"
+find "${OUT}/obj" -name "*.o" > "${BUILD_DIR}/pdfium_all_objects.list"
 grep -v -E "(_test|test_|fuzzer)" "${BUILD_DIR}/pdfium_all_objects.list" \
     > "${BUILD_DIR}/pdfium_objects.list" || [ $? -eq 1 ]
 
 # Find pre-built static libraries 
-find out/Release/obj -name "*.a" > "${BUILD_DIR}/pdfium_libs.list"
+find "${OUT}/obj" -name "*.a" > "${BUILD_DIR}/pdfium_libs.list"
 
 echo "Found $(wc -l < "${BUILD_DIR}/pdfium_objects.list") object files"
 echo "Found $(wc -l < "${BUILD_DIR}/pdfium_libs.list") static libraries"
@@ -214,7 +250,7 @@ verified_count=$(wc -l < "${BUILD_DIR}/verified_objects.list" 2>/dev/null || ech
 echo "Verified ${verified_count} existing object files"
 
 if [ ! -s "${BUILD_DIR}/verified_objects.list" ]; then
-    echo "ERROR: No object files found under out/Release/obj — nothing was built." >&2
+    echo "ERROR: No object files found under ${OUT}/obj — nothing was built." >&2
     exit 1
 fi
 ar rcs "${STAGING_DIR}/lib/libpdfium.a" $(cat "${BUILD_DIR}/verified_objects.list")
