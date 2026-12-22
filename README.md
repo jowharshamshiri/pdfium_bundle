@@ -65,7 +65,8 @@ machine that builds it. Set `PDFIUM_BUNDLE_DIST_DIR` as well to keep the
 library a build without a sysroot made: both publish to the same directory
 otherwise.
 
-The output in `dist/` is small, around 25 MiB:
+The output in `dist/` is around 25 MiB on Linux, and some 280 MiB on macOS, where
+Chromium's configuration keeps full debug information in a release build:
 
 ```
 dist/include/    PDFium's public headers
