@@ -39,6 +39,14 @@ built library for Linux and Windows on x86_64 and macOS on Apple silicon, as an
 archive of what [building](#building) leaves in `dist/`, with a `build.txt` that
 says what it was built from, by what, and the oldest system it links on.
 `SHA256SUMS` has their digests.
+
+An archive is named for the version of this recipe that built it. The PDFium
+revision that version builds is in its `pdfium-revision.txt`:
+
+```bash
+git show <version>:pdfium-revision.txt
+```
+
 [pdfium-render-bundled](https://github.com/jowharshamshiri/pdfium-render-bundled)
 downloads and checks them by itself.
 
