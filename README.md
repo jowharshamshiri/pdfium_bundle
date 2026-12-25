@@ -32,6 +32,40 @@ link it like any other C library and get a single self-contained executable.
 
 Nothing here is specific to any particular application.
 
+## Released libraries
+
+Each [release](https://github.com/jowharshamshiri/pdfium_bundle/releases) has the
+built library for Linux and Windows on x86_64 and macOS on Apple silicon, as an
+archive of what [building](#building) leaves in `dist/`, with a `build.txt` that
+says what it was built from, by what, and the oldest system it links on.
+`SHA256SUMS` has their digests.
+[pdfium-render-bundled](https://github.com/jowharshamshiri/pdfium-render-bundled)
+downloads and checks them by itself.
+
+### Making the archives of a new version
+
+The archives of a release are built on a clean machine of each platform, from a
+fresh clone at the tag, and go into a draft release:
+
+```bash
+scripts/release.sh pdfium v1.2.3 /path/to/archives \
+    --linux 'ssh linux-builder' 'Ubuntu 24.04, new machine' --sysroot /path/to/sysroot \
+    --windows 'ssh windows-builder' 'Windows Server 2025, new machine' \
+    --macos env 'macOS 27, Apple silicon'
+```
+
+The command is in
+[ffmpeg-bundle](https://github.com/jowharshamshiri/ffmpeg-bundle), and the tag it
+takes is pdfium-render-bundled's, whose `pdfium-bundle.txt` pins the tag of this
+repository to build and release. Each platform's option takes what runs a command on that machine (`ssh` and a
+host, or `env` for this one) and how the release describes it. A platform left
+out must have its archive in the folder from an earlier run. The command refuses
+an archive that names a home folder, was built from another commit, or is not
+what its checksum says, and prints the entries for `archives.txt`. Commit those as
+pdfium-render-bundled's next version, and tag it: that is the version to depend
+on. The same
+command with `--publish` in place of the platforms makes the draft public.
+
 ## Building
 
 ```bash
@@ -65,13 +99,15 @@ machine that builds it. Set `PDFIUM_BUNDLE_DIST_DIR` as well to keep the
 library a build without a sysroot made: both publish to the same directory
 otherwise.
 
-The output in `dist/` is around 25 MiB on Linux, and some 280 MiB on macOS, where
-Chromium's configuration keeps full debug information in a release build:
+Debug information is left out on every platform, so a debugger shows the names of
+PDFium's functions and not their line numbers. The output is in `dist/`:
 
 ```
 dist/include/    PDFium's public headers
 dist/lib/        the static library
 dist/pdfium.pc   pkg-config metadata, so consumers can find both
+dist/link_flags.txt  what a program links, for a build without pkg-config
+dist/licences/   the licences of PDFium and of each component compiled in
 ```
 
 ## Using it
@@ -99,9 +135,9 @@ attribution requirements. A static library built from PDFium contains all of
 them.
 
 `LICENSE` in this repository carries PDFium's own notice and explains the rest.
-Because this repository builds from an upstream checkout rather than vendoring
-it, the authoritative list of what actually went into your binary is the
-`LICENSE` file and `third_party/` directory of the checkout your build produced.
-Generate any product notice file from that, not from here.
+What went into a library is in its `licences/`: PDFium's licence and that of
+every third-party component a file of which was compiled into it, taken from the
+checkout it was built from. Make a product's notice file from that, not from
+here.
 
 This is a pointer, not legal advice.

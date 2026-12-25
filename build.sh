@@ -166,11 +166,15 @@ cd "${PDFIUM_DIR}"
 # debugger; function names stay.
 echo "Configuring build for static linking..."
 SYSROOT_ARGS="use_sysroot=false"
+if [ "$(uname -s)" = "Linux" ]; then
+    # PDFium uses no glib. Chromium's configuration asks pkg-config for it on
+    # every Linux build all the same, and stops where a machine, or a sysroot of
+    # the C and C++ libraries alone, has no glib to find.
+    SYSROOT_ARGS="${SYSROOT_ARGS}
+    use_glib=false"
+fi
 if [ -n "${SYSROOT}" ]; then
     echo "Compiling against the sysroot ${SYSROOT}"
-    # PDFium uses no glib. Chromium's configuration asks pkg-config for it on
-    # every Linux build all the same, in the sysroot when there is one, and a
-    # sysroot of the C and C++ libraries alone has none.
     SYSROOT_ARGS="use_sysroot=true
     target_sysroot=\"${SYSROOT}\"
     use_glib=false"

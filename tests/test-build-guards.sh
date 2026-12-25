@@ -306,7 +306,8 @@ if [ "$(uname -s)" = "Linux" ]; then
     log="$work/log"; : > "$log"
     run_build "$work/build" "$log" "$work/out" || fail "the build with no sysroot failed"
     grep -q "use_sysroot=false" "$log" || fail "a build with no sysroot was given one"
-    grep -qE "target_sysroot|use_glib" "$log" && fail "a build with no sysroot was given one"
+    grep -q "use_glib=false" "$log" || fail "gn would look for glib, which PDFium does not use"
+    grep -q "target_sysroot" "$log" && fail "a build with no sysroot was given one"
     grep -q "^gn gen out/Release --args" "$log" || fail "a build with no sysroot moved: $(grep '^gn' "$log")"
     for name in old new; do
         mkdir -p "$work/$name/usr/include"
