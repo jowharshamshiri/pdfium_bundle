@@ -9,7 +9,7 @@
 # case below reproduces a way a real run was interrupted and asserts that the
 # next run converges instead of failing forever.
 #
-# TEST9700-9708.
+# TEST9700-9711.
 
 set -uo pipefail
 
@@ -133,6 +133,17 @@ EOF
     cat > "$bin/ninja" <<EOF
 #!/bin/bash
 echo "ninja \$*" >> "$log"
+# What each object was compiled from, as ninja prints it.
+if [ "\${3:-}" = "-t" ]; then
+    printf 'obj/page.o: #deps 3, deps mtime 1 (VALID)\n    ../../core/page.cpp\n    ../../third_party/named/src/a.h\n    ../../base/allocator/partition_allocator/src/b.h\n    ../../third_party/llvm-build/c.h\n'
+    exit 0
+fi
+mkdir -p third_party/named/src third_party/unused base/allocator/partition_allocator
+printf 'the licence of PDFium' > LICENSE
+printf 'the licence of named' > third_party/named/src/TERMS
+printf 'Name: named\nLicense File: src/TERMS\nShipped: yes\n' > third_party/named/README.pdfium
+printf 'the licence of unused' > third_party/unused/LICENSE
+[ "\${STUB_NO_LICENCE:-0}" = "1" ] || printf 'the licence of the allocator' > base/allocator/partition_allocator/LICENSE
 mkdir -p "\$2/obj"
 printf 'not a real object' > "\$2/obj/page.o"
 if [ "\${STUB_NINJA_SKIP_HEADERS:-0}" != "1" ]; then
@@ -173,11 +184,12 @@ echo "TEST9700 — a build with nothing in place produces a complete distributio
     [ -f "$dist/lib/libpdfium.a" ] || fail "no libpdfium.a in the published dist"
     [ -f "$dist/include/public/fpdfview.h" ] || fail "no headers in the published dist"
     [ -f "$dist/pdfium.pc" ] || fail "no pdfium.pc in the published dist"
-    # The .pc must name where the files ARE, not the staging directory they
-    # were assembled in — it is read after the rename.
-    if ! grep -qx "prefix=$dist" "$dist/pdfium.pc"; then
+    # The .pc finds the files from where it is itself: the distribution is
+    # moved after it is written, and released to other machines.
+    if ! grep -qx 'prefix=${pcfiledir}' "$dist/pdfium.pc"; then
         fail "pdfium.pc names the wrong prefix: $(grep '^prefix=' "$dist/pdfium.pc")"
     fi
+    grep -rqF "$work" "$dist" && fail "the distribution names the directory it was built in: $(grep -rlF "$work" "$dist")"
     [ -d "$dist.staging" ] && fail "the staging directory survived a successful build"
     [ -d "$dist.previous" ] && fail "the previous distribution was not cleaned up"
     exit 0
@@ -332,6 +344,42 @@ echo "TEST9708 — a sysroot that cannot be used stops the build, named, before 
     exit 0
 )
 case_result $? "a missing, empty or relative sysroot is refused by name"
+
+echo "TEST9709 — the library comes with the licences of what is in it"
+(
+    work="$(scratch)"; trap 'rm -rf "$work"' EXIT
+    log="$work/log"; : > "$log"
+    run_build "$work/build" "$log" "$work/out" || fail "the build failed"
+    licences="$work/build/dist/licences"
+    [ "$(cat "$licences/PDFium/LICENSE")" = "the licence of PDFium" ] || fail "PDFium's own licence is missing"
+    [ "$(cat "$licences/named/TERMS")" = "the licence of named" ] || fail "the licence a README names was not taken"
+    [ -f "$licences/partition_allocator/LICENSE" ] || fail "a component with no README lost its licence"
+    [ "$(ls "$licences" | wc -l | tr -d ' ')" = 3 ] || fail "not the components of the library: $(ls "$licences")"
+    exit 0
+)
+case_result $? "each component compiled into the library has its licence there, and no other has"
+
+echo "TEST9710 — a component with no licence stops the build"
+(
+    work="$(scratch)"; trap 'rm -rf "$work"' EXIT
+    log="$work/log"; : > "$log"
+    STUB_NO_LICENCE=1 run_build "$work/build" "$log" "$work/out" && fail "a library was published without a licence in it"
+    grep -q "partition_allocator is in the library and has no licence file" "$work/out" || fail "the error does not name the component"
+    [ -d "$work/build/dist" ] && fail "something was published"
+    exit 0
+)
+case_result $? "a component whose licence cannot be found is named, and nothing is published"
+
+echo "TEST9711 — the library is compiled without debug information"
+(
+    work="$(scratch)"; trap 'rm -rf "$work"' EXIT
+    log="$work/log"; : > "$log"
+    run_build "$work/build" "$log" "$work/out" || fail "the build failed"
+    grep -qx " *symbol_level=0" "$log" || fail "gn was not told to leave it out"
+    grep -q '^ *"symbol_level=0"' "$ROOT/build.ps1" || fail "the Windows recipe does not leave it out"
+    exit 0
+)
+case_result $? "both recipes ask for no debug information"
 
 echo
 echo "${PASSED} passed, ${FAILED} failed"

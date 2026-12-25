@@ -239,6 +239,7 @@ if (($syncedAt -ne $PdfiumRevision) -or ($env:RESYNC -eq "1")) {
 Write-Host "Configuring build for static linking..."
 $gnArgs = @(
     "is_debug=false"
+    "symbol_level=0"
     "pdf_use_skia=false"
     "pdf_enable_xfa=false"
     "pdf_enable_v8=false"
@@ -323,6 +324,55 @@ Write-Host "Static library: $libOut ($libMB MB)"
 $publicSrc = Join-Path $PdfiumDir "public"
 if (-not (Test-Path -LiteralPath $publicSrc)) { throw "PDFium public headers not found: $publicSrc" }
 Copy-Item -LiteralPath $publicSrc -Destination $incDir -Recurse -Force
+
+# --- the licences of everything in the library ---------------------------
+# PDFium's own, and that of each third-party component a file of which was
+# compiled into it: build.sh's collect_licences, which says why. ninja records
+# every file each object was compiled from.
+$deps = & $ninja -C (Join-Path $PdfiumDir $OutRelease) -t deps
+if ($LASTEXITCODE -ne 0) { throw "ninja -t deps failed (exit $LASTEXITCODE)" }
+$components = @($deps | ForEach-Object { $_.Replace('\', '/') } |
+    Where-Object { $_ -match '\.\./(third_party/[^/]+|base/allocator/partition_allocator)/' } |
+    ForEach-Object { $Matches[1] } | Where-Object { $_ -ne 'third_party/llvm-build' } | Sort-Object -Unique)
+if ($components.Count -eq 0) {
+    throw "ninja names no third-party file in this build, and PDFium has several components."
+}
+$licencesDir = Join-Path $StagingDir "licences"
+New-Item -ItemType Directory -Path (Join-Path $licencesDir "PDFium") -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $PdfiumDir "LICENSE") -Destination (Join-Path $licencesDir "PDFium")
+foreach ($component in $components) {
+    $componentDir = Join-Path $PdfiumDir $component
+    $readme = @("README.pdfium", "README.chromium") | ForEach-Object { Join-Path $componentDir $_ } |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    $named = @()
+    if ($readme) {
+        $named = @(Get-Content -LiteralPath $readme | Where-Object { $_ -match '^License File:\s*(\S.*)$' } |
+            ForEach-Object { $Matches[1] -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+    if ($named.Count -gt 0) {
+        $files = @($named | ForEach-Object {
+            $from = if ($_.StartsWith('//')) { Join-Path $PdfiumDir $_.Substring(2) } else { Join-Path $componentDir $_ }
+            if (-not (Test-Path -LiteralPath $from)) {
+                throw "$readme says the licence of $component is $_, which is not there."
+            }
+            $from
+        })
+    }
+    else {
+        $files = @(Get-ChildItem -LiteralPath $componentDir -Recurse -Depth 1 -File |
+            Where-Object { $_.Name -like 'LICENSE*' -or $_.Name -like 'COPYING*' } | ForEach-Object { $_.FullName })
+    }
+    if ($files.Count -eq 0) { throw "$component is in the library and has no licence file." }
+    $to = Join-Path $licencesDir (Split-Path -Leaf $component)
+    New-Item -ItemType Directory -Path $to -Force | Out-Null
+    foreach ($from in $files) { Copy-Item -LiteralPath $from -Destination $to -Force }
+}
+Write-Host "Licences of PDFium and $($components.Count) components: $licencesDir"
+
+# What a program that links the library links beside it.
+Set-Content -LiteralPath (Join-Path $StagingDir "link_flags.txt") -Encoding ASCII -Value (
+    "/LIBPATH:lib pdfium.lib gdi32.lib user32.lib advapi32.lib winmm.lib ole32.lib " +
+    "oleaut32.lib shell32.lib shlwapi.lib version.lib usp10.lib")
 
 # --- Step 6: publish ------------------------------------------------------
 # Two renames, so $OutputDir goes from the previous complete distribution

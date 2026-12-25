@@ -160,6 +160,10 @@ fi
 cd "${PDFIUM_DIR}"
 
 # Step 3: Generate build files with static linking configuration
+#
+# symbol_level=0 leaves the debug information out. It was some 260 of the macOS
+# library's 270 MiB, and what it gave was the line numbers inside PDFium in a
+# debugger; function names stay.
 echo "Configuring build for static linking..."
 SYSROOT_ARGS="use_sysroot=false"
 if [ -n "${SYSROOT}" ]; then
@@ -173,6 +177,7 @@ if [ -n "${SYSROOT}" ]; then
 fi
 gn gen "${OUT}" --args="
     is_debug=false
+    symbol_level=0
     pdf_use_skia=false
     pdf_use_skia_paths=false
     pdf_enable_xfa=false
@@ -279,11 +284,78 @@ if [ ! -f "${STAGING_DIR}/include/public/fpdfview.h" ]; then
     exit 1
 fi
 
-# Create pkg-config file. It names the PUBLISHED directory, not the staging
-# one — it is read after the rename below and must point where the files
-# actually end up.
+# The licences of everything in the library: PDFium's own, and that of each
+# third-party component a file of which was compiled into it. Whoever passes the
+# library on has to pass these on with it.
+#
+# Which components those are is asked of the build, not listed here: ninja
+# records every file each object was compiled from. Where a component's licence
+# is, its own README.pdfium or README.chromium says. One with no licence to be
+# found stops the build, because the library could not be given to anybody.
+collect_licences() {
+    local into="$1" component readme named files file from
+    ninja -C "${OUT}" -t deps > "${BUILD_DIR}/pdfium_deps.list"
+    # third_party/llvm-build is the compiler, whose own headers objects name.
+    awk '{
+        gsub(/\\/, "/")
+        if (match($0, /\.\.\/(third_party\/[^\/]+|base\/allocator\/partition_allocator)\//))
+            print substr($0, RSTART + 3, RLENGTH - 4)
+    }' "${BUILD_DIR}/pdfium_deps.list" | sort -u | awk '$0 != "third_party/llvm-build"' \
+        > "${BUILD_DIR}/pdfium_components.list"
+    if [ ! -s "${BUILD_DIR}/pdfium_components.list" ]; then
+        echo "ERROR: ninja names no third-party file in this build, and PDFium has several components." >&2
+        return 1
+    fi
+    mkdir -p "${into}/PDFium"
+    cp LICENSE "${into}/PDFium/LICENSE"
+    while read -r component; do
+        named=""
+        for readme in "${component}/README.pdfium" "${component}/README.chromium"; do
+            [ -f "${readme}" ] || continue
+            named="$(awk -F': *' 'tolower($1) == "license file" { gsub(/\r/, ""); gsub(/, */, "\n", $2); print $2 }' "${readme}")"
+            break
+        done
+        files=""
+        if [ -n "${named}" ]; then
+            while read -r file; do
+                case "${file}" in
+                    //*) from="${file#//}" ;;
+                    *) from="${component}/${file}" ;;
+                esac
+                if [ ! -f "${from}" ]; then
+                    echo "ERROR: ${readme} says the licence of ${component} is ${file}, which is not there." >&2
+                    return 1
+                fi
+                files="${files}${from}"$'\n'
+            done <<< "${named}"
+        else
+            files="$(find "${component}" -maxdepth 2 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' \) | sort)"
+        fi
+        if [ -z "${files}" ]; then
+            echo "ERROR: ${component} is in the library and has no licence file." >&2
+            return 1
+        fi
+        mkdir -p "${into}/$(basename "${component}")"
+        while read -r from; do
+            [ -z "${from}" ] || cp "${from}" "${into}/$(basename "${component}")/"
+        done <<< "${files}"
+    done < "${BUILD_DIR}/pdfium_components.list"
+    echo "Licences of PDFium and $(wc -l < "${BUILD_DIR}/pdfium_components.list" | tr -d ' ') components: ${into}"
+}
+collect_licences "${STAGING_DIR}/licences"
+
+# What a program that links the library links beside it.
+if [ "$(uname -s)" = "Darwin" ]; then
+    SYSTEM_LIBS="-lc++ -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework Foundation -framework Security"
+else
+    SYSTEM_LIBS="-lstdc++ -lm -lpthread -ldl"
+fi
+echo "-Llib -lpdfium ${SYSTEM_LIBS}" > "${STAGING_DIR}/link_flags.txt"
+
+# Create pkg-config file. It finds the library from where it is itself, because
+# the distribution is moved after this, and released to other machines.
 cat > "${STAGING_DIR}/pdfium.pc" << EOF
-prefix=${OUTPUT_DIR}
+prefix=\${pcfiledir}
 exec_prefix=\${prefix}
 libdir=\${exec_prefix}/lib
 includedir=\${prefix}/include
@@ -292,6 +364,7 @@ Name: PDFium
 Description: PDFium PDF library (static)
 Version: $(git rev-parse --short HEAD)
 Libs: -L\${libdir} -lpdfium
+Libs.private: ${SYSTEM_LIBS}
 Cflags: -I\${includedir}
 EOF
 
