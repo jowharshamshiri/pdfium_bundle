@@ -138,12 +138,13 @@ if [ "\${3:-}" = "-t" ]; then
     printf 'obj/page.o: #deps 3, deps mtime 1 (VALID)\n    ../../core/page.cpp\n    ../../third_party/named/src/a.h\n    ../../base/allocator/partition_allocator/src/b.h\n    ../../third_party/llvm-build/c.h\n'
     exit 0
 fi
-mkdir -p third_party/named/src third_party/unused base/allocator/partition_allocator
+mkdir -p third_party/named/src third_party/unused base/allocator/partition_allocator buildtools
 printf 'the licence of PDFium' > LICENSE
 printf 'the licence of named' > third_party/named/src/TERMS
 printf 'Name: named\nLicense File: src/TERMS\nShipped: yes\n' > third_party/named/README.pdfium
 printf 'the licence of unused' > third_party/unused/LICENSE
-[ "\${STUB_NO_LICENCE:-0}" = "1" ] || printf 'the licence of the allocator' > base/allocator/partition_allocator/LICENSE
+[ "\${STUB_NO_LICENCE:-0}" = "0" ] || rm third_party/named/src/TERMS
+[ "\${STUB_NO_LICENCE:-0}" = "1" ] || printf 'the licence of Chromium' > buildtools/LICENSE
 mkdir -p "\$2/obj"
 printf 'not a real object' > "\$2/obj/page.o"
 if [ "\${STUB_NINJA_SKIP_HEADERS:-0}" != "1" ]; then
@@ -354,7 +355,9 @@ echo "TEST9709 — the library comes with the licences of what is in it"
     licences="$work/build/dist/licences"
     [ "$(cat "$licences/PDFium/LICENSE")" = "the licence of PDFium" ] || fail "PDFium's own licence is missing"
     [ "$(cat "$licences/named/TERMS")" = "the licence of named" ] || fail "the licence a README names was not taken"
-    [ -f "$licences/partition_allocator/LICENSE" ] || fail "a component with no README lost its licence"
+    # It has none of its own: its files name Chromium's, which is in buildtools.
+    [ "$(cat "$licences/partition_allocator/LICENSE")" = "the licence of Chromium" ] || fail "Chromium's own code has not Chromium's licence"
+    grep -q "'buildtools/LICENSE'" "$ROOT/build.ps1" || fail "the Windows recipe does not look there"
     [ "$(ls "$licences" | wc -l | tr -d ' ')" = 3 ] || fail "not the components of the library: $(ls "$licences")"
     exit 0
 )
@@ -366,6 +369,7 @@ echo "TEST9710 — a component with no licence stops the build"
     log="$work/log"; : > "$log"
     STUB_NO_LICENCE=1 run_build "$work/build" "$log" "$work/out" && fail "a library was published without a licence in it"
     grep -q "partition_allocator is in the library and has no licence file" "$work/out" || fail "the error does not name the component"
+    grep -q "third_party/named is src/TERMS, which is not there" "$work/out" || fail "it stopped at one, and two have no licence"
     [ -d "$work/build/dist" ] && fail "something was published"
     exit 0
 )

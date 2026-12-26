@@ -340,6 +340,7 @@ if ($components.Count -eq 0) {
 $licencesDir = Join-Path $StagingDir "licences"
 New-Item -ItemType Directory -Path (Join-Path $licencesDir "PDFium") -Force | Out-Null
 Copy-Item -LiteralPath (Join-Path $PdfiumDir "LICENSE") -Destination (Join-Path $licencesDir "PDFium")
+$missing = @()
 foreach ($component in $components) {
     $componentDir = Join-Path $PdfiumDir $component
     $readme = @("README.pdfium", "README.chromium") | ForEach-Object { Join-Path $componentDir $_ } |
@@ -353,20 +354,29 @@ foreach ($component in $components) {
         $files = @($named | ForEach-Object {
             $from = if ($_.StartsWith('//')) { Join-Path $PdfiumDir $_.Substring(2) } else { Join-Path $componentDir $_ }
             if (-not (Test-Path -LiteralPath $from)) {
-                throw "$readme says the licence of $component is $_, which is not there."
+                $missing += "$readme says the licence of $component is $_, which is not there."
             }
-            $from
+            else { $from }
         })
     }
     else {
         $files = @(Get-ChildItem -LiteralPath $componentDir -Recurse -Depth 1 -File |
             Where-Object { $_.Name -like 'LICENSE*' -or $_.Name -like 'COPYING*' } | ForEach-Object { $_.FullName })
     }
-    if ($files.Count -eq 0) { throw "$component is in the library and has no licence file." }
+    # Chromium's own code has no licence of its own: its files name Chromium's,
+    # which PDFium's tree has in buildtools.
+    $chromium = Join-Path $PdfiumDir 'buildtools/LICENSE'
+    if ($files.Count -eq 0 -and $component -like 'base/*' -and (Test-Path -LiteralPath $chromium)) { $files = @($chromium) }
+    if ($files.Count -eq 0) {
+        $missing += "$component is in the library and has no licence file."
+        continue
+    }
     $to = Join-Path $licencesDir (Split-Path -Leaf $component)
     New-Item -ItemType Directory -Path $to -Force | Out-Null
     foreach ($from in $files) { Copy-Item -LiteralPath $from -Destination $to -Force }
 }
+# Every one that is missing is named before this stops.
+if ($missing.Count -gt 0) { throw ($missing -join "`n") }
 Write-Host "Licences of PDFium and $($components.Count) components: $licencesDir"
 
 # What a program that links the library links beside it.

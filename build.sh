@@ -297,7 +297,7 @@ fi
 # is, its own README.pdfium or README.chromium says. One with no licence to be
 # found stops the build, because the library could not be given to anybody.
 collect_licences() {
-    local into="$1" component readme named files file from
+    local into="$1" component readme named files file from missing=0
     ninja -C "${OUT}" -t deps > "${BUILD_DIR}/pdfium_deps.list"
     # third_party/llvm-build is the compiler, whose own headers objects name.
     awk '{
@@ -328,22 +328,31 @@ collect_licences() {
                 esac
                 if [ ! -f "${from}" ]; then
                     echo "ERROR: ${readme} says the licence of ${component} is ${file}, which is not there." >&2
-                    return 1
+                    missing=1
+                    continue
                 fi
                 files="${files}${from}"$'\n'
             done <<< "${named}"
         else
             files="$(find "${component}" -maxdepth 2 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' \) | sort)"
         fi
+        # Chromium's own code has no licence of its own: its files name
+        # Chromium's, which PDFium's tree has in buildtools.
+        case "${component}" in
+            base/*) [ -n "${files}" ] || [ ! -f buildtools/LICENSE ] || files="buildtools/LICENSE" ;;
+        esac
         if [ -z "${files}" ]; then
             echo "ERROR: ${component} is in the library and has no licence file." >&2
-            return 1
+            missing=1
+            continue
         fi
         mkdir -p "${into}/$(basename "${component}")"
         while read -r from; do
             [ -z "${from}" ] || cp "${from}" "${into}/$(basename "${component}")/"
         done <<< "${files}"
     done < "${BUILD_DIR}/pdfium_components.list"
+    # Every one that is missing is named before this stops.
+    [ "${missing}" = 0 ] || return 1
     echo "Licences of PDFium and $(wc -l < "${BUILD_DIR}/pdfium_components.list" | tr -d ' ') components: ${into}"
 }
 collect_licences "${STAGING_DIR}/licences"
